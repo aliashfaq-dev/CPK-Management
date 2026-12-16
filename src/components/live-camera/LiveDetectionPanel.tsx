@@ -24,6 +24,7 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { cn } from "@/lib/utils";
+import { upsertLiveCapture } from "@/lib/live-captures";
 import type { WorkerDetection, WorkerPrediction } from "./live-worker";
 
 type SourceKind = "test" | "file" | "webcam" | "stream";
@@ -91,6 +92,8 @@ export function LiveDetectionPanel() {
   const objectUrlRef = useRef<string | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const hlsRef = useRef<{ destroy: () => void } | null>(null);
+  const sourceRef = useRef<SourceKind>("file");
+  const sessionRef = useRef(Date.now().toString(36));
 
   const [source, setSource] = useState<SourceKind>("file");
   const [streamUrl, setStreamUrl] = useState("http://localhost:8888/cam/index.m3u8");
@@ -104,6 +107,10 @@ export function LiveDetectionPanel() {
   const [cycleMs, setCycleMs] = useState(0);
   const [detectionCount, setDetectionCount] = useState(0);
   const [captures, setCaptures] = useState<Capture[]>([]);
+
+  useEffect(() => {
+    sourceRef.current = source;
+  }, [source]);
 
   const sendToWorker = useCallback((message: Record<string, unknown>, transfer?: Transferable[]) => {
     return new Promise<Record<string, unknown>>((resolve) => {
@@ -217,12 +224,27 @@ export function LiveDetectionPanel() {
               classifiedAt: 0,
             };
             tracks.push(track);
-            newCaptures.push({
+            const capture: Capture = {
               trackId: track.id,
               thumb: captureThumb(det.box),
-              time: new Date().toLocaleTimeString("en-GB"),
+              time: new Date().toLocaleTimeString("en-GB", { timeZone: "Asia/Karachi" }),
               cls: det.cls,
               prediction: null,
+            };
+            newCaptures.push(capture);
+            // Persist so this vehicle also shows on the Detections page.
+            upsertLiveCapture({
+              id: `${sessionRef.current}-${track.id}`,
+              thumb: capture.thumb,
+              capturedAt: new Date().toISOString(),
+              cls: det.cls,
+              score: det.score,
+              source: sourceRef.current,
+              make: null,
+              model: null,
+              modelProb: null,
+              type: null,
+              colour: null,
             });
           }
         }
@@ -247,6 +269,23 @@ export function LiveDetectionPanel() {
                 c.trackId === candidate.id ? { ...c, prediction: candidate.prediction } : c,
               ),
             );
+            // Update the persisted capture with labels for Detections page.
+            const p = candidate.prediction;
+            if (p) {
+              upsertLiveCapture({
+                id: `${sessionRef.current}-${candidate.id}`,
+                thumb: captureThumb(candidate.box),
+                capturedAt: new Date().toISOString(),
+                cls: candidate.cls,
+                score: candidate.score,
+                source: sourceRef.current,
+                make: p.make.accepted ? p.make.label : null,
+                model: p.model.accepted ? p.model.label : null,
+                modelProb: p.model.accepted ? p.model.prob : null,
+                type: p.type.accepted ? p.type.label : null,
+                colour: p.colour.accepted ? p.colour.label : null,
+              });
+            }
           }
         }
       } catch (err) {
