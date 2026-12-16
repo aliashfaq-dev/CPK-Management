@@ -2,6 +2,7 @@ import { memo } from "react";
 import type { Camera, Detection } from "@/types";
 import { cn } from "@/lib/utils";
 import { CameraCard } from "./CameraCard";
+import type { FeedCapture } from "./LiveDetectionFeed";
 
 export const GRID_SIZES = [1, 2, 4, 6, 9] as const;
 export type GridSize = (typeof GRID_SIZES)[number];
@@ -30,12 +31,15 @@ interface CameraGridProps {
   showOverlay: boolean;
   active: boolean;
   onFullscreen: (id: string) => void;
+  detectionCameraId?: string;
+  onCaptures?: (captures: FeedCapture[]) => void;
+  onStatus?: (status: string) => void;
 }
 
 const NO_DETECTIONS: Detection[] = [];
 
 /** Only the cameras passed in are mounted, so anything filtered out or on another tab has no feed running. */
-function CameraGridComponent({ cameras, detectionsByCamera, size, showOverlay, active, onFullscreen }: CameraGridProps) {
+function CameraGridComponent({ cameras, detectionsByCamera, size, showOverlay, active, onFullscreen, detectionCameraId, onCaptures, onStatus }: CameraGridProps) {
   return (
     <div className={cn("grid h-full min-h-0 gap-3", GRID_CLASSES[size])}>
       {cameras.map((camera) => (
@@ -47,6 +51,9 @@ function CameraGridComponent({ cameras, detectionsByCamera, size, showOverlay, a
           active={active}
           compact={size >= 6}
           onFullscreen={onFullscreen}
+          detection={camera.id === detectionCameraId}
+          onCaptures={onCaptures}
+          onStatus={onStatus}
         />
       ))}
     </div>

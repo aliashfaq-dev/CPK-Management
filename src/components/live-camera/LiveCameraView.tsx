@@ -20,7 +20,8 @@ const FullscreenCameraModal = dynamic(
   },
 );
 import { CameraGrid, MAX_GRID_SIZE, fitGridSize } from "./CameraGrid";
-import { LiveDetectionPanel } from "./LiveDetectionPanel";
+import type { FeedCapture } from "./LiveDetectionFeed";
+import { useLocalStorage } from "@/hooks/useLocalStorage";
 import { EmptyTabPicker } from "./EmptyTabPicker";
 import { WorkspaceTabs } from "./WorkspaceTabs";
 
@@ -52,12 +53,24 @@ export function LiveCameraView({ cameras, detections }: LiveCameraViewProps) {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [showOverlay, setShowOverlay] = useState(true);
   const [fullscreenId, setFullscreenId] = useState<string | null>(null);
+  // Settings is the source of truth for camera sources (video URL / RTSP
+  // bridge HLS). Merge saved settings over the server list by id.
+  const [savedCameras] = useLocalStorage<Camera[]>("vts:cameras", []);
+  const [captures, setCaptures] = useState<FeedCapture[]>([]);
+  const [detectionStatus, setDetectionStatus] = useState("Live detection load ho rahi hai…");
+  const mergedCameras = useMemo(() => {
+    if (savedCameras.length === 0) return cameras;
+    const saved = new Map(savedCameras.map((c) => [c.id, c]));
+    const merged = cameras.map((c) => ({ ...c, ...(saved.get(c.id) ?? {}) }));
+    for (const c of savedCameras) if (!merged.some((m) => m.id === c.id)) merged.push(c);
+    return merged;
+  }, [cameras, savedCameras]);
   const nextTabNumber = useRef(1);
 
   const closeFullscreen = useCallback(() => setFullscreenId(null), []);
   useEscape(fullscreenId !== null, closeFullscreen);
 
-  const cameraById = useMemo(() => new Map(cameras.map((camera) => [camera.id, camera])), [cameras]);
+  const cameraById = useMemo(() => new Map(mergedCameras.map((camera) => [camera.id, camera])), [mergedCameras]);
 
   const detectionsByCamera = useMemo(() => {
     const map = new Map<string, Detection[]>();
@@ -76,8 +89,8 @@ export function LiveCameraView({ cameras, detections }: LiveCameraViewProps) {
 
   // The home view shows every camera; a custom tab shows only the cameras assigned to it.
   const sourceCameras = useMemo(
-    () => (activeTab ? activeTab.cameraIds.flatMap((id) => cameraById.get(id) ?? []) : cameras),
-    [activeTab, cameraById, cameras],
+    () => (activeTab ? activeTab.cameraIds.flatMap((id) => cameraById.get(id) ?? []) : mergedCameras),
+    [activeTab, cameraById, mergedCameras],
   );
 
   // Toolbar search/status narrow the cameras of the open tab. Anything not in `visible` is unmounted, which stops its feed.
@@ -139,7 +152,6 @@ export function LiveCameraView({ cameras, detections }: LiveCameraViewProps) {
   return (
     <>
       <div className="flex flex-col gap-3">
-        <LiveDetectionPanel />
         <Card className="shrink-0">
           <div className="flex flex-wrap items-center gap-3 p-3">
             <SearchInput
@@ -183,7 +195,7 @@ export function LiveCameraView({ cameras, detections }: LiveCameraViewProps) {
             className="min-h-0 flex-1 p-3"
           >
             {activeTab && isEmptyTab ? (
-              <EmptyTabPicker key={activeTab.id} cameras={cameras} limit={effectivePerScreen} onAssign={assignCameras} />
+              <EmptyTabPicker key={activeTab.id} cameras={mergedCameras} limit={effectivePerScreen} onAssign={assignCameras} />
             ) : visible.length === 0 ? (
               <div className="h-full overflow-y-auto">
                 <EmptyState
@@ -205,10 +217,42 @@ export function LiveCameraView({ cameras, detections }: LiveCameraViewProps) {
                 showOverlay={showOverlay}
                 active={fullscreen === undefined}
                 onFullscreen={setFullscreenId}
+                detectionCameraId={visible[0]?.id}
+                onCaptures={setCaptures}
+                onStatus={setDetectionStatus}
               />
             )}
           </div>
         </Card>
+
+        <p className="text-xs text-muted" aria-live="polite">
+          {detectionStatus} Source Settings se set hota hai (video URL / RTSP bridge) — yahan kuch start nahi karna.
+        </p>
+
+        {captures.length > 0 && (
+          <Card className="shrink-0">
+            <div className="p-4">
+              <h2 className="mb-2 text-sm font-semibold text-fg">Captures ({captures.length})</h2>
+              <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                {captures.map((capture) => (
+                  <li key={capture.trackId} className="overflow-hidden rounded-md border border-line bg-surface">
+                    {capture.thumb ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={capture.thumb} alt={`${capture.cls} capture`} className="aspect-[3/2] w-full object-cover" />
+                    ) : (
+                      <div className="aspect-[3/2] w-full bg-subtle" />
+                    )}
+                    <div className="p-2 text-xs">
+                      <p className="font-semibold text-fg">{capture.label}</p>
+                      <p className="text-muted">{capture.sub}</p>
+                      <p className="text-muted">{capture.time}</p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </Card>
+        )}
       </div>
 
       {fullscreen && (

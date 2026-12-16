@@ -24,12 +24,20 @@ const STD = [0.229, 0.224, 0.225];
 const DETECTOR_SIZE = 384;
 const CLASSIFIER_SIZE = 224;
 
+// No bicycle: COCO bicycle fired constantly on car parts in Ali's phone
+// test and produced junk captures. Rickshaw has no COCO class; it comes
+// from the classifier type head (labels include "rickshaw").
 const VEHICLE_CLASSES: Record<number, string> = {
-  2: "bicycle",
   3: "car",
   4: "motorcycle",
   6: "bus",
   8: "truck",
+};
+const CLASS_THRESHOLDS: Record<string, number> = {
+  car: 0.32,
+  truck: 0.32,
+  bus: 0.35,
+  motorcycle: 0.45,
 };
 
 export interface WorkerDetection {
@@ -50,6 +58,8 @@ export interface WorkerPrediction {
   model: HeadResult;
   type: HeadResult;
   colour: HeadResult;
+  /** Raw head probabilities so the UI can vote across frames per track. */
+  probs: { model: number[]; type: number[]; colour: number[] };
   ms: number;
 }
 
@@ -145,7 +155,7 @@ async function init() {
 function frameToTensor(
   bitmap: ImageBitmap,
   size: number,
-  crop?: { sx: number; sy: number; side: number },
+  crop?: { sx: number; sy: number; sw: number; sh: number },
 ): Float32Array {
   const canvas = new OffscreenCanvas(size, size);
   const g = canvas.getContext("2d", { willReadFrequently: true });
@@ -153,7 +163,15 @@ function frameToTensor(
   g.imageSmoothingEnabled = true;
   g.imageSmoothingQuality = "high";
   if (crop) {
-    g.drawImage(bitmap, crop.sx, crop.sy, crop.side, crop.side, 0, 0, size, size);
+    // Letterbox the FULL padded vehicle box (preserve aspect). The old
+    // square centre-crop cut the sides off wide cars, which is a big
+    // reason model came back "unknown" on close-up vehicles.
+    g.fillStyle = "rgb(114,114,114)";
+    g.fillRect(0, 0, size, size);
+    const scale = Math.min(size / crop.sw, size / crop.sh);
+    const dw = crop.sw * scale;
+    const dh = crop.sh * scale;
+    g.drawImage(bitmap, crop.sx, crop.sy, crop.sw, crop.sh, (size - dw) / 2, (size - dh) / 2, dw, dh);
   } else {
     g.drawImage(bitmap, 0, 0, size, size);
   }
@@ -200,7 +218,7 @@ async function detect(id: number, bitmap: ImageBitmap) {
         bestCls = clsId;
       }
     }
-    if (bestCls < 0 || bestScore < 0.4) continue;
+    if (bestCls < 0 || bestScore < (CLASS_THRESHOLDS[VEHICLE_CLASSES[bestCls]] ?? 0.4)) continue;
     const cx = boxes[i * 4];
     const cy = boxes[i * 4 + 1];
     const w = boxes[i * 4 + 2];
@@ -211,13 +229,13 @@ async function detect(id: number, bitmap: ImageBitmap) {
       Math.min(1, cx + w / 2),
       Math.min(1, cy + h / 2),
     ];
-    if ((box[2] - box[0]) * bitmap.width < 14 || (box[3] - box[1]) * bitmap.height < 12) continue;
+    if ((box[2] - box[0]) * bitmap.width < 10 || (box[3] - box[1]) * bitmap.height < 9) continue;
     dets.push({ box, cls: VEHICLE_CLASSES[bestCls], score: bestScore });
   }
   dets.sort((a, b) => b.score - a.score);
   const kept: WorkerDetection[] = [];
   for (const d of dets) {
-    if (kept.every((k) => iou(d.box, k.box) < 0.55)) kept.push(d);
+    if (kept.every((k) => iou(d.box, k.box) < 0.45)) kept.push(d);
   }
   // Keep the frame for the classify step that follows in the same cycle.
   lastBitmap?.close();
@@ -250,18 +268,18 @@ async function classify(id: number, box: [number, number, number, number]) {
   const y1 = box[1] * H;
   const x2 = box[2] * W;
   const y2 = box[3] * H;
-  const mx = (x2 - x1) * 0.08;
-  const my = (y2 - y1) * 0.08;
+  const mx = (x2 - x1) * 0.12;
+  const my = (y2 - y1) * 0.12;
   const cx1 = Math.max(0, x1 - mx);
   const cy1 = Math.max(0, y1 - my);
   const cx2 = Math.min(W, x2 + mx);
   const cy2 = Math.min(H, y2 + my);
-  // Tight-crop preprocessing used in training: centred square, side =
-  // (224/256) of the short side.
-  const side = Math.min(cx2 - cx1, cy2 - cy1) * (224 / 256);
-  const sx = (cx1 + cx2) / 2 - side / 2;
-  const sy = (cy1 + cy2) / 2 - side / 2;
-  const input = frameToTensor(lastBitmap, CLASSIFIER_SIZE, { sx, sy, side });
+  const input = frameToTensor(lastBitmap, CLASSIFIER_SIZE, {
+    sx: cx1,
+    sy: cy1,
+    sw: Math.max(1, cx2 - cx1),
+    sh: Math.max(1, cy2 - cy1),
+  });
   const out = await classifierSession.run({
     data: new ort.Tensor("float32", input, [1, 3, CLASSIFIER_SIZE, CLASSIFIER_SIZE]),
   });
@@ -275,6 +293,11 @@ async function classify(id: number, box: [number, number, number, number]) {
     model,
     type: headResult(out.type_probs.data as Float32Array, labelsJson.labels.type, thresholds.type),
     colour: headResult(out.colour_probs.data as Float32Array, labelsJson.labels.colour, thresholds.colour),
+    probs: {
+      model: Array.from(out.model_probs.data as Float32Array),
+      type: Array.from(out.type_probs.data as Float32Array),
+      colour: Array.from(out.colour_probs.data as Float32Array),
+    },
     ms: performance.now() - t0,
   };
   post({ type: "prediction", id, prediction });
