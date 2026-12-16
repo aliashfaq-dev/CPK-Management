@@ -20,6 +20,7 @@ const FullscreenCameraModal = dynamic(
   },
 );
 import { CameraGrid, MAX_GRID_SIZE, fitGridSize } from "./CameraGrid";
+import { LiveDetectionPanel } from "./LiveDetectionPanel";
 import { EmptyTabPicker } from "./EmptyTabPicker";
 import { WorkspaceTabs } from "./WorkspaceTabs";
 
@@ -137,8 +138,8 @@ export function LiveCameraView({ cameras, detections }: LiveCameraViewProps) {
 
   return (
     <>
-      {/* Fills the space under the 4rem header and the main padding, so the page itself never scrolls. */}
-      <div className="flex h-[calc(100dvh-6rem)] min-h-0 flex-col gap-3 md:h-[calc(100dvh-7rem)]">
+      <div className="flex flex-col gap-3">
+        <LiveDetectionPanel />
         <Card className="shrink-0">
           <div className="flex flex-wrap items-center gap-3 p-3">
             <SearchInput
@@ -173,7 +174,7 @@ export function LiveCameraView({ cameras, detections }: LiveCameraViewProps) {
           </div>
         </Card>
 
-        <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <Card className="flex h-[70dvh] min-h-0 flex-col overflow-hidden">
           {showTabs && <WorkspaceTabs tabs={barTabs} activeId={activeId} maxTabs={MAX_TABS} onSelect={selectTab} onClose={closeTab} onAdd={addTab} />}
           <div
             role={showTabs ? "tabpanel" : undefined}

@@ -19,7 +19,12 @@ const LOOP_TEST_CAMERA: Camera = {
 };
 
 export default async function LiveCameraPage() {
-  const [databaseCameras, detections] = await Promise.all([getCameras(), getDetections()]);
+  // Graceful fallback: without DATABASE_URL (preview deploy) the page still
+  // renders with the test camera and client-side live detection.
+  const [databaseCameras, detections] = await Promise.all([
+    getCameras().catch(() => []),
+    getDetections().catch(() => []),
+  ]);
   // Always provide a browser-playable test feed. If Neon already has cameras,
   // attach the local MP4 to the first camera card instead of leaving every card
   // as a placeholder (the current camera schema has no stream_url column).
